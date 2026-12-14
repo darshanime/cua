@@ -3,7 +3,7 @@ import Foundation
 import Virtualization
 
 /// Disks the VM reads from NBD servers instead of disk image files, such as
-/// `nbd+unix:///disk?socket=/path/disk.sock`. Each is a virtio-blk device.
+/// `nbd+unix:///disk?socket=/path/disk.sock`. Boot disks use virtio-blk.
 struct NBDDisks {
     /// The root disk, used instead of the VM's disk image.
     let root: URL?
@@ -11,10 +11,22 @@ struct NBDDisks {
     let extra: [URL]
     /// How long the framework waits on the server before it reconnects.
     let timeout: TimeInterval
+    let liveSocket: LiveNBDSocket?
     /// Watches this run's NBD disks.
     let monitor = NBDDiskMonitor()
 
-    init(root: String?, extra: [String], timeout: TimeInterval) throws {
+    init(root: String?, extra: [String], timeout: TimeInterval, liveSocket: String? = nil) throws {
+        if let liveSocket {
+            guard #available(macOS 15, *) else {
+                throw ValidationError("--warpdrive-socket requires macOS 15 or later.")
+            }
+            guard root == nil && extra.isEmpty else {
+                throw ValidationError("--warpdrive-socket cannot be combined with --nbd-disk or --nbd-root.")
+            }
+            self.liveSocket = try LiveNBDSocket(path: liveSocket)
+        } else {
+            self.liveSocket = nil
+        }
         self.root = try root.map(Self.url)
         self.extra = try extra.map(Self.url)
         self.timeout = timeout
@@ -37,13 +49,16 @@ struct NBDDisks {
         try extra.map(device)
     }
 
-    /// A read-write virtio-blk device for url. Writes are synchronized with the
-    /// server (full), so a flush in the guest reaches it.
     private func device(_ url: URL) throws -> VZStorageDeviceConfiguration {
+        VZVirtioBlockDeviceConfiguration(attachment: try attachment(url))
+    }
+
+    /// Both transports synchronize writes with the server so a guest flush reaches it.
+    func attachment(_ url: URL) throws -> VZNetworkBlockDeviceStorageDeviceAttachment {
         let attachment = try VZNetworkBlockDeviceStorageDeviceAttachment(
             url: url, timeout: timeout, isForcedReadOnly: false, synchronizationMode: .full)
         attachment.delegate = monitor
-        return VZVirtioBlockDeviceConfiguration(attachment: attachment)
+        return attachment
     }
 }
 

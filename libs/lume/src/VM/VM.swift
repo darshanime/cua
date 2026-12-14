@@ -608,6 +608,12 @@ class VM {
             let gracefulStop = stopTimeout.map {
                 GracefulStop(service: service, timeout: $0, name: vmDirContext.name)
             }
+            if let nbdDisks, let socket = nbdDisks.liveSocket {
+                try await socket.start(excluding: allSharedDirectories) { [service] in
+                    try await service.attachUSBDisk(url: socket.exportURL, disks: nbdDisks)
+                }
+            }
+            defer { nbdDisks?.liveSocket?.stop() }
             try await service.waitForStop()
             Logger.info("VM lifecycle ended", metadata: ["name": vmDirContext.name])
             await cleanupSession()

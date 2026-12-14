@@ -706,6 +706,12 @@
      "type": "String"
     },
     {
+     "help": "Listen on a private Unix socket for a live USB disk attachment (macOS 15+). Send attach followed by a newline to attach the NBD export on the adjacent disk.sock",
+     "is_optional": true,
+     "name": "warpdrive-socket",
+     "type": "String"
+    },
+    {
      "default_value": "120",
      "help": "Seconds an NBD disk waits on a request before reconnecting",
      "is_optional": true,

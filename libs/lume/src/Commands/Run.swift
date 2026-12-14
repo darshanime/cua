@@ -98,6 +98,18 @@ struct Run: AsyncParsableCommand {
     var nbdRoot: String?
 
     @Option(
+        name: .customLong("warpdrive-socket"),
+        help: ArgumentHelp(
+            "Listen on a private Unix socket for a live USB disk attachment (macOS 15+).",
+            discussion: """
+                Use an absolute socket path in a private directory. After the VM starts, send \
+                'attach' followed by a newline to attach the disk export on the adjacent \
+                disk.sock over NBD. A reply of 'ok' confirms attachment. Repeat requests \
+                return the same outcome.
+                """))
+    var warpdriveSocket: String?
+
+    @Option(
         name: [.customLong("nbd-timeout")],
         help: ArgumentHelp(
             "Seconds an NBD disk waits on a request before reconnecting. Defaults to 120.",
@@ -280,10 +292,11 @@ struct Run: AsyncParsableCommand {
     }
 
     private func parsedNBDDisks() throws -> NBDDisks? {
-        if nbdRoot == nil && nbdDisks.isEmpty {
+        if nbdRoot == nil && nbdDisks.isEmpty && warpdriveSocket == nil {
             return nil
         }
-        return try NBDDisks(root: nbdRoot, extra: nbdDisks, timeout: nbdTimeout)
+        return try NBDDisks(
+            root: nbdRoot, extra: nbdDisks, timeout: nbdTimeout, liveSocket: warpdriveSocket)
     }
 
     func validate() throws {

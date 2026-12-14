@@ -46,6 +46,7 @@ protocol VMVirtualizationService {
     func pause() async throws
     func resume() async throws
     func updateSharedDirectories(_ sharedDirectories: [SharedDirectory]) async throws
+    func attachUSBDisk(url: URL, disks: NBDDisks) async throws
     func waitForStop() async throws
     /// Writes the paused VM's full state (memory and devices) to `url`
     /// (Virtualization.framework `saveMachineStateTo`, macOS 14+).
@@ -59,6 +60,9 @@ protocol VMVirtualizationService {
 }
 
 extension VMVirtualizationService {
+    func attachUSBDisk(url: URL, disks: NBDDisks) async throws {
+        throw VMError.internalError("Live USB storage is unavailable.")
+    }
     func vsockConnector() -> VsockForwarder.Connect? { nil }
 }
 
@@ -219,6 +223,34 @@ class BaseVirtualizationService: VMVirtualizationService {
                     withLiveUpdatePlaceholder: true
                 )
                 continuation.resume()
+            }
+        }
+    }
+
+    func attachUSBDisk(url: URL, disks: NBDDisks) async throws {
+        let handle = virtualMachineHandle
+        try await withCheckedThrowingContinuation { (result: CheckedContinuation<Void, Error>) in
+            handle.queue.async {
+                guard #available(macOS 15, *), handle.machine.state == .running,
+                    let controller = handle.machine.usbControllers.first
+                else {
+                    result.resume(throwing: VMError.internalError("No running VM with a USB controller."))
+                    return
+                }
+                do {
+                    let attachment = try disks.attachment(url)
+                    let device = VZUSBMassStorageDevice(
+                        configuration: VZUSBMassStorageDeviceConfiguration(attachment: attachment))
+                    controller.attach(device: device) { error in
+                        if let error {
+                            result.resume(throwing: error)
+                        } else {
+                            result.resume()
+                        }
+                    }
+                } catch {
+                    result.resume(throwing: error)
+                }
             }
         }
     }
@@ -536,7 +568,7 @@ final class DarwinVirtualizationService: BaseVirtualizationService {
                     try createUSBMassStorageDeviceConfiguration(diskPath: usbPath, readOnly: true))
             }
         }
-        // Attach additional read-write disks as virtio-blk (USB mass storage is rejected for macOS guests).
+        // Configure additional disks supplied at boot as virtio-blk.
         if let extraDisks = config.additionalDiskPaths {
             for diskPath in extraDisks {
                 storageDevices.append(
